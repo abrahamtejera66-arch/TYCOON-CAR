@@ -4,7 +4,6 @@ import {
   Banknote,
   Crown,
   FlaskConical,
-  FolderDown,
   Home,
   Maximize2,
   Minimize2,
@@ -172,17 +171,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Right: ZIP + Install + DLS5 + Orientation + Fullscreen + Audio + Home */}
+      {/* Right: Install + DLS5 + Orientation + Fullscreen + Audio + Home */}
       <div className="flex shrink-0 items-center gap-1">
-        <a
-          href="/velox-motors-completo.zip"
-          download="velox-motors-completo.zip"
-          title="Descargar proyecto completo (ZIP con guía APK)"
-          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-sky-400/70 bg-sky-600/25 px-1.5 text-[10px] font-bold text-sky-100 transition-colors hover:bg-sky-500/35 whitespace-nowrap lg:h-8 lg:px-2"
-        >
-          <FolderDown className="h-3 w-3" />
-          <span className="hidden sm:inline">ZIP</span>
-        </a>
         <PWAInstallButton />
         <button
           type="button"
