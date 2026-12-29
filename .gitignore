@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+# Exclude generated ZIP and old debug screenshots from GitHub sync
+public/velox-motors-completo.zip
+public/assets/aistudio/
+# Generated fresh in GitHub Actions / Capacitor CLI
+android/
+ios/

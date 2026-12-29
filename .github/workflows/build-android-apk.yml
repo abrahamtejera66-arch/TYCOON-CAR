@@ -5,50 +5,147 @@ on:
   push:
     branches: [main, master]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '22'
 
-      - name: Setup Java 21
+      - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '21'
 
-      - name: Install web dependencies & build
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & install required build tools
         run: |
-          npm install
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Build web app & strip non-APK files
+        run: |
           npm run build
+          rm -rf dist/velox-motors-completo.zip dist/assets/aistudio
+          test -f dist/index.html
+          echo "=== dist/ contents ==="
+          du -sh dist/
+          ls -la dist/
 
-      - name: Add Capacitor Android platform & sync
+      - name: Install Capacitor 7 & generate Android project
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
-          npx cap add android || true
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          rm -rf android
+          npx cap add android
           npx cap sync android
 
-      - name: Set landscape orientation & fullscreen icon defaults
+      - name: Configure landscape orientation, WebGL hardware acceleration & app icons
         run: |
-          if [ -f android/app/src/main/AndroidManifest.xml ]; then
-            sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/g' android/app/src/main/AndroidManifest.xml || true
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          NS = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", NS)
+          tree = ET.parse(manifest_path)
+          root = tree.getroot()
+
+          app = root.find("application")
+          if app is not None:
+              app.set(f"{{{NS}}}hardwareAccelerated", "true")
+              for act in app.findall("activity"):
+                  name = act.get(f"{{{NS}}}name", "")
+                  if name.endswith("MainActivity"):
+                      act.set(f"{{{NS}}}screenOrientation", "sensorLandscape")
+                      act.set(f"{{{NS}}}configChanges", "orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation")
+
+          tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+          print("AndroidManifest.xml updated cleanly.")
+          PY
+
+          if [ -f public/pwa-512x512.png ]; then
+            if ! command -v convert >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick || true
+            fi
+            if command -v convert >/dev/null 2>&1; then
+              for pair in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+                d="${pair%%:*}"; s="${pair##*:}"
+                dir="android/app/src/main/res/mipmap-$d"
+                mkdir -p "$dir"
+                convert public/pwa-512x512.png -resize "${s}x${s}" "$dir/ic_launcher.png"
+                convert public/pwa-512x512.png -resize "${s}x${s}" "$dir/ic_launcher_round.png"
+                if [ -f public/pwa-maskable-512x512.png ]; then
+                  convert public/pwa-maskable-512x512.png -resize "${s}x${s}" "$dir/ic_launcher_foreground.png"
+                fi
+              done
+              echo "Launcher icons generated from public/pwa-512x512.png."
+            fi
           fi
 
-      - name: Build Debug APK
+      - name: Patch Gradle SDK memory & build Debug APK
         working-directory: android
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
         run: |
+          if [ -f gradle.properties ]; then
+            sed -i 's/org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8/' gradle.properties || true
+          fi
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK output & write summary
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          SIZE=$(du -h "$APK" | cut -f1)
+          HASH=$(sha256sum "$APK" | cut -d' ' -f1)
+          echo "APK listo: $APK ($SIZE)"
+          echo "SHA256: $HASH"
+          {
+            echo "## Velox Motors Debug APK listo"
+            echo "- Archivo: \`app-debug.apk\`"
+            echo "- Tamaño: **$SIZE**"
+            echo "- SHA-256: \`$HASH\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Velox Motors APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: VeloxMotors-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VeloxMotors-build-logs
+          path: |
+            android/app/build/outputs/logs/
+            android/app/src/main/AndroidManifest.xml
+          if-no-files-found: ignore
+          retention-days: 7

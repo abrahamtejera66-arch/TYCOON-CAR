@@ -47,6 +47,17 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  app.get('/velox-motors-completo.zip', (_req, res) => {
+    const prodFile = path.resolve(__dirname, 'dist', 'velox-motors-completo.zip');
+    const devFile = path.resolve(__dirname, 'public', 'velox-motors-completo.zip');
+    const target = isProd ? prodFile : devFile;
+    res.download(target, 'velox-motors-completo.zip', (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).send('Archivo ZIP no encontrado.');
+      }
+    });
+  });
+
   app.post('/api/review-vehicle', async (req, res) => {
     if (!process.env.GEMINI_API_KEY) {
       res.status(503).json({
